@@ -101,8 +101,7 @@ function unagentChromiumProfile(userAgent) {
         hardwareConcurrency: 8,
         deviceMemory: 8,
         maxTouchPoints: mobile ? 5 : 0,
-        windowChrome: !mobile,
-        webgl: null   // P1: set { vendor, renderer } to enable ANGLE-string spoofing
+        windowChrome: !mobile
     };
 }
 
