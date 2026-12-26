@@ -30,6 +30,7 @@ struct MainListView: View {
     @State private var backupExportName: String = ""
 
     @State private var isShowingBackupComplete: Bool = false
+    @State private var missingBackupItems: [String] = []
     @State private var backupErrorMessage: String?
 
     var body: some View {
@@ -142,10 +143,17 @@ struct MainListView: View {
                 }
                 backupDocument = nil
             }
-            .alert("More.Backup.Complete", isPresented: $isShowingBackupComplete) {
+            .alert(
+                missingBackupItems.isEmpty ? "More.Backup.Complete" : "More.Backup.Incomplete",
+                isPresented: $isShowingBackupComplete
+            ) {
                 Button("Shared.OK") { }
             } message: {
-                Text("More.Backup.Complete.Message")
+                if missingBackupItems.isEmpty {
+                    Text("More.Backup.Complete.Message")
+                } else {
+                    Text("More.Backup.Incomplete.Message \(missingBackupItems.joined(separator: "\n"))")
+                }
             }
             .alert(
                 "More.Backup.Failed",
@@ -223,7 +231,7 @@ struct MainListView: View {
     private func backUpToiCloud() {
         Task {
             do {
-                try await BackupManager.backUpToiCloud(timestamp: Date())
+                missingBackupItems = try await BackupManager.backUpToiCloud(timestamp: Date())
                 isShowingBackupComplete = true
             } catch {
                 backupErrorMessage = error.localizedDescription
@@ -233,10 +241,11 @@ struct MainListView: View {
 
     private func prepareFileBackup() {
         let timestamp = Date()
-        let backup = BackupManager.snapshot(timestamp: timestamp)
+        let (backup, missingItems) = BackupManager.snapshot(timestamp: timestamp)
         do {
             let data = try BackupManager.encode(backup)
             backupDocument = BackupDocument(data: data)
+            missingBackupItems = missingItems
             backupExportName = BackupManager.defaultExportName(for: timestamp)
             isExportingBackup = true
         } catch {

@@ -41,19 +41,31 @@ enum BackupManager {
 
     // MARK: - Snapshot
 
-    static func snapshot(timestamp: Date) -> BackupData {
+    static func snapshot(timestamp: Date) -> (backup: BackupData, missingItems: [String]) {
         let customPresets = decodeStringValue([Preset].self, forKey: Key.customPresets) ?? []
         let overrides = decodeStringValue([String: Preset].self, forKey: Key.builtInPresetOverrides) ?? [:]
+
+        var missingItems: [String] = []
+        if isUnreadable([SiteSetting].self, forKey: Key.siteSettings) {
+            missingItems.append(String(localized: "UserAgent.PerSite"))
+        }
+        if isUnreadable([Preset].self, forKey: Key.customPresets)
+            || isUnreadable([String: Preset].self, forKey: Key.builtInPresetOverrides)
+            || isUnreadable([String: String].self, forKey: Key.cachedUpdates) {
+            missingItems.append(String(localized: "Shared.Presets"))
+        }
 
         var icons: [String: Data] = [:]
         for preset in customPresets + overrides.values where CustomIconStore.isCustomIcon(preset.imageName) {
             let url = CustomIconStore.url(for: preset.imageName)
             if let data = try? Data(contentsOf: url) {
                 icons[preset.imageName] = data
+            } else {
+                missingItems.append(String(localized: "Backup.Item.PresetIcon \(preset.name)"))
             }
         }
 
-        return BackupData(
+        let backup = BackupData(
             timestamp: timestamp,
             globalUserAgent: defaults.string(forKey: Key.globalUserAgent) ?? "",
             globalViewport: defaults.string(forKey: Key.globalViewport) ?? "",
@@ -66,13 +78,19 @@ enum BackupManager {
             autoRefreshEnabled: defaults.bool(forKey: Key.autoRefreshEnabled),
             customIcons: icons
         )
+        return (backup, missingItems)
     }
 
     // MARK: - Restore
 
-    static func restore(_ backup: BackupData, strategy: RestoreStrategy) {
+    static func restore(_ backup: BackupData, strategy: RestoreStrategy) -> [String] {
+        var missingIcons: Set<String> = []
         for (filename, data) in backup.customIcons {
-            try? data.write(to: CustomIconStore.url(for: filename))
+            do {
+                try data.write(to: CustomIconStore.url(for: filename), options: .atomic)
+            } catch {
+                missingIcons.insert(filename)
+            }
         }
 
         switch strategy {
@@ -121,6 +139,15 @@ enum BackupManager {
 
         defaults.set(true, forKey: Key.hiddenPresetsInitialized)
         defaults.set(true, forKey: Key.shouldExtensionUpdate)
+
+        return (backup.customPresets + backup.builtInPresetOverrides.values)
+            .filter { preset in
+                CustomIconStore.isCustomIcon(preset.imageName)
+                    && (missingIcons.contains(preset.imageName) || !FileManager.default.fileExists(
+                        atPath: CustomIconStore.url(for: preset.imageName).path(percentEncoded: false)
+                    ))
+            }
+            .map { String(localized: "Backup.Item.PresetIcon \($0.name)") }
     }
 
     private static func merged<Element, ID: Hashable>(
@@ -194,16 +221,15 @@ enum BackupManager {
         }.value
     }
 
-    @discardableResult
-    static func backUpToiCloud(timestamp: Date) async throws -> URL {
-        let backup = snapshot(timestamp: timestamp)
+    static func backUpToiCloud(timestamp: Date) async throws -> [String] {
+        let (backup, missingItems) = snapshot(timestamp: timestamp)
         let data = try encode(backup)
         guard let documents = await iCloudDocumentsURL() else {
             throw BackupError.iCloudUnavailable
         }
         let url = documents.appendingPathComponent(fileName(for: timestamp))
         try writeCoordinated(data, to: url)
-        return url
+        return missingItems
     }
 
     static func listiCloudBackups() async -> [BackupFile] {
@@ -280,6 +306,10 @@ enum BackupManager {
             return nil
         }
         return value
+    }
+
+    private static func isUnreadable<T: Decodable>(_ type: T.Type, forKey key: String) -> Bool {
+        defaults.string(forKey: key)?.isEmpty == false && decodeStringValue(type, forKey: key) == nil
     }
 
     static func encodeStringValue<T: Encodable>(_ value: T, forKey key: String) {
