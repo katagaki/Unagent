@@ -458,7 +458,7 @@ async function loadPresets() {
     } catch (error) {
         console.warn("Could not load presets from app, using bundled set", error);
     }
-    const bundled = await (await fetch(browser.runtime.getURL("presets.json"))).json();
+    const bundled = await (await fetch(browser.runtime.getURL("Presets.json"))).json();
     state.presets = normalizePresets(bundled);
 }
 

@@ -70,6 +70,13 @@
 			);
 			target = E4B1B2E229F4C51D00827556 /* Unagent */;
 		};
+		E45DF2E52E21E60F0010814B /* Exceptions for "App" folder in "Unagent Extension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Presets.json,
+			);
+			target = E4B1B30129F4C51D00827556 /* Unagent Extension */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -85,6 +92,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				E45DF2E42E21E60F0010814B /* Exceptions for "App" folder in "Unagent" target */,
+				E45DF2E52E21E60F0010814B /* Exceptions for "App" folder in "Unagent Extension" target */,
 			);
 			path = App;
 			sourceTree = "<group>";
