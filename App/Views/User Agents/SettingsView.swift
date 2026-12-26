@@ -117,7 +117,6 @@ struct SettingsView: View {
 
     func synchronizeDefaults() {
         defaults.set(true, forKey: "ShouldExtensionUpdate")
-        defaults.synchronize()
     }
 
     func createNewPerSiteSetting() {

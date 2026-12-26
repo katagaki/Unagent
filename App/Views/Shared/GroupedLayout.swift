@@ -23,23 +23,20 @@ enum GroupedMetrics {
     }
 }
 
-struct GroupedSection<Header: View, Footer: View, Content: View>: View {
+struct GroupedSection<Header: View, Content: View>: View {
 
     private let content: Content
     private let header: Header
-    private let footer: Footer
     private let showsBackground: Bool
 
     init(
         showsBackground: Bool = true,
         @ViewBuilder content: () -> Content,
-        @ViewBuilder header: () -> Header = { EmptyView() },
-        @ViewBuilder footer: () -> Footer = { EmptyView() }
+        @ViewBuilder header: () -> Header = { EmptyView() }
     ) {
         self.showsBackground = showsBackground
         self.content = content()
         self.header = header()
-        self.footer = footer()
     }
 
     var body: some View {
@@ -61,12 +58,6 @@ struct GroupedSection<Header: View, Footer: View, Content: View>: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: GroupedMetrics.cornerRadius, style: .continuous))
             .padding(.horizontal, GroupedMetrics.horizontalInset)
-            if !(Footer.self == EmptyView.self) {
-                footer
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, GroupedMetrics.headerInset)
-            }
         }
     }
 }

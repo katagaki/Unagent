@@ -36,10 +36,7 @@ struct SiteSettingEditor: View {
                     emulation: $emulation
                 )
 
-                ViewportPickerSection(
-                    viewport: $viewport,
-                    isOptional: true
-                )
+                ViewportPickerSection(viewport: $viewport)
 
                 EmulationPickerSection(
                     emulation: $emulation,
@@ -64,28 +61,10 @@ struct SiteSettingEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if #available(iOS 26.0, *) {
-                        Button(role: .confirm) {
-                            if mode == .new, let validator = onValidate {
-                                if validator(domain) {
-                                    showDuplicateError = true
-                                    return
-                                }
-                            }
-                            shouldSave = true
-                            dismiss()
-                        }
+                        Button(role: .confirm) { save() }
                         .disabled(domain == "" || userAgent == "")
                     } else {
-                        Button {
-                            if mode == .new, let validator = onValidate {
-                                if validator(domain) {
-                                    showDuplicateError = true
-                                    return
-                                }
-                            }
-                            shouldSave = true
-                            dismiss()
-                        } label: {
+                        Button(action: save) {
                             switch mode {
                             case .new:
                                 Text("Shared.Add")
@@ -103,5 +82,14 @@ struct SiteSettingEditor: View {
                 Text("Error.DuplicateDomain.Message")
             }
         }
+    }
+
+    private func save() {
+        if mode == .new, let validator = onValidate, validator(domain) {
+            showDuplicateError = true
+            return
+        }
+        shouldSave = true
+        dismiss()
     }
 }
