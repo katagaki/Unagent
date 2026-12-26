@@ -49,9 +49,10 @@ struct SiteSettingRow: View {
         if !url.starts(with: "https://") || !url.starts(with: "http://") {
             url = "https://\(url)"
         }
+        guard let faviconURL = URL(string: url) else { return }
         do {
             let downloadedFavicon = try await FaviconFinder(
-                url: URL(string: url)!,
+                url: faviconURL,
                 preferredType: .html,
                 preferences: [
                     .html: FaviconType.appleTouchIcon.rawValue,
