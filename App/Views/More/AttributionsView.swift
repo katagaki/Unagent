@@ -46,7 +46,7 @@ private struct Dependency: Identifiable {
             Unagent uses data from berstend/chrome-versions to update Google Chrome \
             version numbers for macOS and Android presets.
 
-            For more information, visit https://github.com/nicedoc/chrome-versions
+            For more information, visit https://github.com/berstend/chrome-versions
             """
         ),
         Dependency(
