@@ -67,7 +67,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
-				PrivacyInfo.xcprivacy,
 			);
 			target = E4B1B2E229F4C51D00827556 /* Unagent */;
 		};
