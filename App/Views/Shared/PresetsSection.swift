@@ -3,54 +3,25 @@ import SwiftUI
 
 struct PresetsSection: View {
 
-    var presets: [Preset]
-    var currentUserAgent: () -> String
-    var onSelect: (String) -> Void
-    var onSelectWithViewport: ((String, Viewport?, Emulation?) -> Void)?
+    @Environment(PresetStore.self) private var presetStore
 
-    init(currentUserAgent: @escaping () -> String, onSelect: @escaping (String) -> Void, onSelectWithViewport: ((String, Viewport?, Emulation?) -> Void)? = nil) {
-        let store = PresetStore()
-        self.presets = store.visibleBuiltInPresets + store.customPresets
-        self.currentUserAgent = currentUserAgent
-        self.onSelect = onSelect
-        self.onSelectWithViewport = onSelectWithViewport
-    }
+    var currentUserAgent: () -> String
+    var onSelect: (String, Viewport?, Emulation?) -> Void
 
     var body: some View {
         Section {
-            ForEach(presets) { preset in
-                Button {
-                    var userAgent: String = preset.userAgent
-                    let os = ProcessInfo().operatingSystemVersion
-                    let replaceTokens: [String: String] = [
-                        "%OS_MAJOR%": String(os.majorVersion),
-                        "%OS_MINOR%": String(os.minorVersion),
-                        "%OS_PATCH%": String(os.patchVersion)
-                    ]
-                    for (token, replacement) in replaceTokens {
-                        if userAgent.contains(token) {
-                            userAgent = userAgent.replacingOccurrences(of: token, with: replacement)
-                        }
-                    }
-                    if let onSelectWithViewport = onSelectWithViewport {
-                        onSelectWithViewport(userAgent, preset.viewport, preset.emulation)
-                    } else {
-                        onSelect(userAgent)
-                    }
-                } label: {
-                    HStack(spacing: 8.0) {
-                        PresetIconView(preset: preset)
+            ForEach(presetStore.visibleBuiltInPresets + presetStore.customPresets) { preset in
+                // Menus draw the checkmark themselves for toggles and drop custom ones.
+                Toggle(isOn: Binding(
+                    get: { currentUserAgent() == preset.resolvedUserAgent },
+                    set: { _ in onSelect(preset.resolvedUserAgent, preset.viewport, preset.emulation) }
+                )) {
+                    Label {
                         Text(preset.displayName)
-                        Spacer()
-                        if currentUserAgent() == preset.userAgent {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 16.0))
-                                .symbolRenderingMode(.multicolor)
-                        }
+                    } icon: {
+                        PresetIconView(preset: preset)
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         } header: {
             ListSectionHeader(text: "Shared.Presets")
