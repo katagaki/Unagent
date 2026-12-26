@@ -11,6 +11,7 @@ class PresetStore {
     private let hiddenPresetsInitializedKey = "HiddenBuiltInPresetsInitialized"
 
     private(set) var hiddenPresetNames: Set<String> = []
+    private var editedPresetIDs: Set<UUID> = []
     private var bundledNames: [UUID: String] = [:]
 
     init() {
@@ -66,6 +67,17 @@ class PresetStore {
         }
     }
 
+    func isEdited(_ preset: Preset) -> Bool {
+        editedPresetIDs.contains(preset.id)
+    }
+
+    func resetBuiltInPreset(_ preset: Preset) {
+        var overrides = PresetUpdater.loadBuiltInOverrides()
+        overrides[preset.id.uuidString] = nil
+        BackupManager.encodeStringValue(overrides, forKey: PresetUpdater.overridesKey)
+        loadPresets()
+    }
+
     func deletePreset(_ preset: Preset) {
         presets.removeAll { $0.id == preset.id }
         if !preset.isBuiltIn {
@@ -81,6 +93,7 @@ class PresetStore {
     private func saveBuiltInOverrides(_ preset: Preset) {
         var overrides = PresetUpdater.loadBuiltInOverrides()
         overrides[preset.id.uuidString] = preset
+        editedPresetIDs.insert(preset.id)
         BackupManager.encodeStringValue(overrides, forKey: PresetUpdater.overridesKey)
         syncToExtension()
     }
@@ -148,9 +161,11 @@ class PresetStore {
         let updates = PresetUpdater.loadCachedUpdates() ?? [:]
         let overrides = PresetUpdater.loadBuiltInOverrides()
 
+        editedPresetIDs = []
         for i in bundled.indices {
             bundledNames[bundled[i].id] = bundled[i].name
             if let override = overrides[bundled[i].id.uuidString] {
+                editedPresetIDs.insert(bundled[i].id)
                 bundled[i] = override
             } else if let updatedUA = updates[bundled[i].name] {
                 bundled[i].userAgent = updatedUA

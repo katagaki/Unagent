@@ -8,6 +8,7 @@ struct PresetDetailView: View {
     var initialPreset: Preset
     var presetStore: PresetStore
     @State var isShowingEditor: Bool = false
+    @State private var isShowingResetConfirmation: Bool = false
     @State var safariURL: URL?
 
     private var preset: Preset {
@@ -109,6 +110,14 @@ struct PresetDetailView: View {
                     }
                 }
             }
+
+            if presetStore.isEdited(preset) {
+                Section {
+                    Button("Presets.Detail.Reset", role: .destructive) {
+                        isShowingResetConfirmation = true
+                    }
+                }
+            }
         }
         .contentMargins(.top, 0.0, for: .scrollContent)
         .scrollContentBackground(.hidden)
@@ -124,6 +133,18 @@ struct PresetDetailView: View {
                     isShowingEditor = true
                 }
             }
+        }
+        .alert("Presets.Detail.Reset", isPresented: $isShowingResetConfirmation) {
+            Button("Presets.Detail.Reset.Confirm", role: .destructive) {
+                withAnimation(.smooth.speed(2)) {
+                    presetUpdater.pendingUpdates.removeAll { $0.id == preset.id }
+                    presetStore.resetBuiltInPreset(preset)
+                }
+                Task { await presetUpdater.checkForUpdatesQuietly() }
+            }
+            Button("Shared.Cancel", role: .cancel) { }
+        } message: {
+            Text("Presets.Detail.Reset.Description")
         }
         .sheet(isPresented: $isShowingEditor) {
             PresetEditorView(mode: .edit, presetStore: presetStore, editingPreset: preset)
