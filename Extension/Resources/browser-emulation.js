@@ -170,21 +170,4 @@
             });
         } catch (e) {}
     }
-
-    // ---- WebGL ANGLE renderer strings (P1, inert unless profile.webgl is set) ----
-    // Swaps only the UNMASKED vendor/renderer strings; pixels still hash as Apple.
-    if (p.webgl) {
-        var patchGetParameter = function (proto) {
-            if (!proto || !proto.getParameter) { return; }
-            var real = proto.getParameter;
-            var wrapped = markNative(function getParameter(param) {
-                if (param === 0x9245) { return p.webgl.vendor; }   // UNMASKED_VENDOR_WEBGL
-                if (param === 0x9246) { return p.webgl.renderer; } // UNMASKED_RENDERER_WEBGL
-                return real.call(this, param);
-            }, "getParameter");
-            try { proto.getParameter = wrapped; } catch (e) {}
-        };
-        patchGetParameter(window.WebGLRenderingContext && window.WebGLRenderingContext.prototype);
-        patchGetParameter(window.WebGL2RenderingContext && window.WebGL2RenderingContext.prototype);
-    }
 })();

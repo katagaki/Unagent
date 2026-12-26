@@ -11,13 +11,15 @@ class PresetStore {
     private let hiddenPresetsInitializedKey = "HiddenBuiltInPresetsInitialized"
 
     private(set) var hiddenPresetNames: Set<String> = []
+    private var editedPresetIDs: Set<UUID> = []
+    private var bundledNames: [UUID: String] = [:]
 
     init() {
-        loadHiddenPresets()
         loadPresets()
     }
 
     func loadPresets() {
+        loadHiddenPresets()
         var allPresets: [Preset] = []
 
         // Load built-in presets, preferring cached remote presets over bundled ones
@@ -28,9 +30,7 @@ class PresetStore {
             allPresets.append(contentsOf: builtIn)
         }
 
-        if let jsonString = defaults.string(forKey: customPresetsKey),
-           let jsonData = jsonString.data(using: .utf8),
-           var custom = try? JSONDecoder().decode([Preset].self, from: jsonData) {
+        if var custom = BackupManager.decodeStringValue([Preset].self, forKey: customPresetsKey) {
             for i in custom.indices {
                 custom[i].isBuiltIn = false
             }
@@ -67,6 +67,17 @@ class PresetStore {
         }
     }
 
+    func isEdited(_ preset: Preset) -> Bool {
+        editedPresetIDs.contains(preset.id)
+    }
+
+    func resetBuiltInPreset(_ preset: Preset) {
+        var overrides = PresetUpdater.loadBuiltInOverrides()
+        overrides[preset.id.uuidString] = nil
+        BackupManager.encodeStringValue(overrides, forKey: PresetUpdater.overridesKey)
+        loadPresets()
+    }
+
     func deletePreset(_ preset: Preset) {
         presets.removeAll { $0.id == preset.id }
         if !preset.isBuiltIn {
@@ -75,33 +86,16 @@ class PresetStore {
     }
 
     private func saveCustomPresets() {
-        let custom = presets.filter { !$0.isBuiltIn }
-        if let data = try? JSONEncoder().encode(custom),
-           let jsonString = String(data: data, encoding: .utf8) {
-            defaults.set(jsonString, forKey: customPresetsKey)
-            defaults.synchronize()
-        }
+        BackupManager.encodeStringValue(customPresets, forKey: customPresetsKey)
         syncToExtension()
     }
 
     private func saveBuiltInOverrides(_ preset: Preset) {
-        var overrides = loadBuiltInOverrides()
+        var overrides = PresetUpdater.loadBuiltInOverrides()
         overrides[preset.id.uuidString] = preset
-        if let data = try? JSONEncoder().encode(overrides),
-           let jsonString = String(data: data, encoding: .utf8) {
-            defaults.set(jsonString, forKey: "BuiltInPresetOverrides")
-            defaults.synchronize()
-        }
+        editedPresetIDs.insert(preset.id)
+        BackupManager.encodeStringValue(overrides, forKey: PresetUpdater.overridesKey)
         syncToExtension()
-    }
-
-    private func loadBuiltInOverrides() -> [String: Preset] {
-        guard let jsonString = defaults.string(forKey: "BuiltInPresetOverrides"),
-              let jsonData = jsonString.data(using: .utf8),
-              let overrides = try? JSONDecoder().decode([String: Preset].self, from: jsonData) else {
-            return [:]
-        }
-        return overrides
     }
 
     // MARK: - Hidden Built-In Presets
@@ -123,9 +117,7 @@ class PresetStore {
             }
         } else {
             // First launch: hide all built-in presets except Safari, Edge, and Chrome for iOS/macOS
-            if let url = Bundle.main.url(forResource: "Presets", withExtension: "json"),
-               let data = try? Data(contentsOf: url),
-               let builtIn = try? JSONDecoder().decode([Preset].self, from: data) {
+            if let builtIn = PresetUpdater.loadBundledPresets() {
                 let allNames = Set(builtIn.map(\.name))
                 hiddenPresetNames = allNames.subtracting(Self.defaultVisiblePresetNames)
             }
@@ -136,45 +128,46 @@ class PresetStore {
 
     private func saveHiddenPresets() {
         defaults.set(Array(hiddenPresetNames), forKey: hiddenPresetsKey)
-        defaults.synchronize()
         syncToExtension()
     }
 
+    func isHidden(_ preset: Preset) -> Bool {
+        hiddenPresetNames.contains(bundledName(of: preset))
+    }
+
     func hideBuiltInPreset(_ preset: Preset) {
-        hiddenPresetNames.insert(preset.name)
+        hiddenPresetNames.insert(bundledName(of: preset))
         saveHiddenPresets()
     }
 
-    func unhideBuiltInPreset(name: String) {
-        hiddenPresetNames.remove(name)
+    func unhideBuiltInPreset(_ preset: Preset) {
+        hiddenPresetNames.remove(bundledName(of: preset))
         saveHiddenPresets()
     }
 
-    func unhideAllBuiltInPresets() {
-        hiddenPresetNames.removeAll()
-        saveHiddenPresets()
+    // Hidden presets are stored by bundled name, which an edited preset may no longer have.
+    private func bundledName(of preset: Preset) -> String {
+        bundledNames[preset.id] ?? preset.name
     }
 
     var visibleBuiltInPresets: [Preset] {
-        builtInPresets.filter { !hiddenPresetNames.contains($0.name) }
+        builtInPresets.filter { !isHidden($0) }
     }
 
     // MARK: - Remote Preset Updates
 
     private func loadBuiltInPresets() -> [Preset]? {
-        guard let url = Bundle.main.url(forResource: "Presets", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              var bundled = try? JSONDecoder().decode([Preset].self, from: data) else {
-            return nil
-        }
+        guard var bundled = PresetUpdater.loadBundledPresets() else { return nil }
+        let updates = PresetUpdater.loadCachedUpdates() ?? [:]
+        let overrides = PresetUpdater.loadBuiltInOverrides()
 
-        guard let updates = PresetUpdater.loadCachedUpdates() else {
-            return bundled
-        }
-
-        // Preset names are stable (no version numbers); only the user agent is updated.
+        editedPresetIDs = []
         for i in bundled.indices {
-            if let updatedUA = updates[bundled[i].name] {
+            bundledNames[bundled[i].id] = bundled[i].name
+            if let override = overrides[bundled[i].id.uuidString] {
+                editedPresetIDs.insert(bundled[i].id)
+                bundled[i] = override
+            } else if let updatedUA = updates[bundled[i].name] {
                 bundled[i].userAgent = updatedUA
             }
         }
@@ -189,25 +182,14 @@ class PresetStore {
         if let data = try? JSONSerialization.data(withJSONObject: exported),
            let jsonString = String(data: data, encoding: .utf8) {
             defaults.set(jsonString, forKey: "ExtensionPresets")
-            defaults.synchronize()
         }
     }
 
     private func presetsForExtension() -> [[String: String]] {
-        let os = ProcessInfo().operatingSystemVersion
-        let replaceTokens: [String: String] = [
-            "%OS_MAJOR%": String(os.majorVersion),
-            "%OS_MINOR%": String(os.minorVersion),
-            "%OS_PATCH%": String(os.patchVersion)
-        ]
         return (visibleBuiltInPresets + customPresets).map { preset in
-            var userAgent = preset.userAgent
-            for (token, replacement) in replaceTokens {
-                userAgent = userAgent.replacingOccurrences(of: token, with: replacement)
-            }
             var entry: [String: String] = [
                 "name": preset.name,
-                "userAgent": userAgent
+                "userAgent": preset.resolvedUserAgent
             ]
             if !preset.imageName.isEmpty {
                 entry["imageName"] = preset.imageName
@@ -217,6 +199,9 @@ class PresetStore {
             }
             if let viewport = preset.viewport, viewport != .none {
                 entry["viewport"] = viewport.rawValue
+            }
+            if let emulation = preset.emulation {
+                entry["emulation"] = emulation.rawValue
             }
             return entry
         }

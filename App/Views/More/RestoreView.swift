@@ -14,6 +14,7 @@ struct RestoreView: View {
     @State private var isShowingStrategyAlert: Bool = false
 
     @State private var isShowingRestoreComplete: Bool = false
+    @State private var missingItems: [String] = []
     @State private var errorMessage: String?
 
     var body: some View {
@@ -95,12 +96,19 @@ struct RestoreView: View {
         } message: {
             Text("Restore.ChooseStrategy.Description")
         }
-        .alert("Restore.Complete", isPresented: $isShowingRestoreComplete) {
+        .alert(
+            missingItems.isEmpty ? "Restore.Complete" : "Restore.Incomplete",
+            isPresented: $isShowingRestoreComplete
+        ) {
             Button("Shared.OK") {
                 dismiss()
             }
         } message: {
-            Text("Restore.Complete.Message")
+            if missingItems.isEmpty {
+                Text("Restore.Complete.Message")
+            } else {
+                Text("Restore.Incomplete.Message \(missingItems.joined(separator: "\n"))")
+            }
         }
         .alert(
             "Restore.Failed",
@@ -158,7 +166,7 @@ struct RestoreView: View {
 
     private func applyRestore(strategy: BackupManager.RestoreStrategy) {
         guard let backup = pendingBackup else { return }
-        BackupManager.restore(backup, strategy: strategy)
+        missingItems = BackupManager.restore(backup, strategy: strategy)
         presetStore.loadPresets()
         pendingBackup = nil
         isShowingRestoreComplete = true

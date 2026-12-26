@@ -7,16 +7,13 @@ const UNAGENT_UA_CACHE_KEY = "__unagentUA";
 // Read synchronously from localStorage by browser-emulation.js (MAIN world).
 const UNAGENT_ENGINE_CACHE_KEY = "__unagentEngine";
 
-// Anchored host match, mirroring the DNR rule's urlFilter "||"+domain.
-function unagentResolveUserAgent(result) {
+// Anchored host match, mirroring the DNR rule's urlFilter "||"+domain. The last match
+// wins because later rules get a higher priority.
+function unagentMatchingSiteSetting(result) {
     const host = window.location.hostname;
-    const siteSettings = result.siteSettings || [];
-    for (const setting of siteSettings) {
-        if (setting.userAgent && (host === setting.domain || host.endsWith("." + setting.domain))) {
-            return setting.userAgent;
-        }
-    }
-    return result.userAgent || "";
+    return (result.siteSettings || []).filter((setting) =>
+        setting.userAgent && (host === setting.domain || host.endsWith("." + setting.domain))
+    ).pop();
 }
 
 // The "webkit" profile (desktop Safari): only flattens the iOS device-class
@@ -101,8 +98,7 @@ function unagentChromiumProfile(userAgent) {
         hardwareConcurrency: 8,
         deviceMemory: 8,
         maxTouchPoints: mobile ? 5 : 0,
-        windowChrome: !mobile,
-        webgl: null   // P1: set { vendor, renderer } to enable ANGLE-string spoofing
+        windowChrome: !mobile
     };
 }
 
@@ -131,17 +127,6 @@ function unagentEngineProfile(userAgent, emulation) {
     return unagentChromiumProfile(userAgent);
 }
 
-// Per-site emulation override, paired with the per-site UA (mirrors UA resolution).
-function unagentResolveEmulation(result) {
-    const host = window.location.hostname;
-    for (const setting of result.siteSettings || []) {
-        if (setting.userAgent && (host === setting.domain || host.endsWith("." + setting.domain))) {
-            return setting.emulation;
-        }
-    }
-    return result.globalEmulation;
-}
-
 // Synchronous fast path: last-known UA + engine for this origin. The warm engine is
 // what the shim actually consumed, so the reconcile check below compares against it.
 let unagentWarmUserAgent = null;
@@ -159,8 +144,10 @@ try {
 
 // Authoritative async path: resolve from storage, bridge it in, refresh the cache.
 browser.storage.local.get(["userAgent", "siteSettings", "globalEmulation"], (result) => {
-    const userAgent = unagentResolveUserAgent(result);
-    const emulation = unagentResolveEmulation(result);
+    // The per-site emulation is paired with the per-site UA.
+    const setting = unagentMatchingSiteSetting(result);
+    const userAgent = setting ? setting.userAgent : (result.userAgent || "");
+    const emulation = setting ? setting.emulation : result.globalEmulation;
     if (userAgent) {
         document.documentElement.setAttribute(UNAGENT_UA_ATTR, userAgent);
         try { window.localStorage.setItem(UNAGENT_UA_CACHE_KEY, userAgent); } catch (error) {}

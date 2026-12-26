@@ -71,16 +71,12 @@ struct PresetsView: View {
     }
 
     private func pendingCount(in segment: PresetSegment) -> Int {
-        let names = Set(presetUpdater.pendingUpdates.map(\.presetName))
-        return presets(in: segment).filter { names.contains($0.name) }.count
-    }
-
-    private func isHidden(_ preset: Preset) -> Bool {
-        presetStore.hiddenPresetNames.contains(preset.name)
+        let ids = Set(presetUpdater.pendingUpdates.map(\.id))
+        return presets(in: segment).filter { ids.contains($0.id) }.count
     }
 
     private func hasUpdate(_ preset: Preset) -> Bool {
-        presetUpdater.pendingUpdates.contains { $0.presetName == preset.name }
+        presetUpdater.pendingUpdates.contains { $0.id == preset.id }
     }
 
     private var updateBadge: some View {
@@ -150,8 +146,7 @@ struct PresetsView: View {
                 ForEach(Array(customPresets.enumerated()), id: \.element.id) { index, preset in
                     if index > 0 { GroupedDivider() }
                     GroupedNavigationRow {
-                        PresetDetailView(preset: preset, presetStore: presetStore)
-                .id(preset.id)
+                        PresetDetailView(initialPreset: preset, presetStore: presetStore)
                             // Fresh @State per preset when the split view's detail column is reused.
                             .id(preset.id)
                     } label: {
@@ -177,9 +172,9 @@ struct PresetsView: View {
 
     @ViewBuilder
     private func presetRow(_ preset: Preset) -> some View {
-        let hidden = isHidden(preset)
+        let hidden = presetStore.isHidden(preset)
         GroupedNavigationRow {
-            PresetDetailView(preset: preset, presetStore: presetStore)
+            PresetDetailView(initialPreset: preset, presetStore: presetStore)
                 .id(preset.id)
         } label: {
             PresetRowView(preset: preset)
@@ -190,7 +185,7 @@ struct PresetsView: View {
         .contextMenu {
             if hidden {
                 Button("Presets.Unhide", systemImage: "eye") {
-                    withAnimation(.smooth.speed(2)) { presetStore.unhideBuiltInPreset(name: preset.name) }
+                    withAnimation(.smooth.speed(2)) { presetStore.unhideBuiltInPreset(preset) }
                 }
             } else {
                 Button("Presets.Hide", systemImage: "eye.slash") {

@@ -5,7 +5,6 @@ struct UserAgentEditorSection: View {
     @Binding var userAgent: String
     @Binding var viewport: Viewport?
     @Binding var emulation: Emulation?
-    var showPasteButton: Bool = true
 
     var body: some View {
         Section {
@@ -18,9 +17,7 @@ struct UserAgentEditorSection: View {
             Menu {
                 PresetsSection {
                     return userAgent
-                } onSelect: { selectedUserAgent in
-                    userAgent = selectedUserAgent
-                } onSelectWithViewport: { selectedUserAgent, selectedViewport, selectedEmulation in
+                } onSelect: { selectedUserAgent, selectedViewport, selectedEmulation in
                     userAgent = selectedUserAgent
                     viewport = selectedViewport
                     emulation = selectedEmulation
@@ -32,7 +29,7 @@ struct UserAgentEditorSection: View {
             HStack(alignment: .center) {
                 Text("UserAgent")
                 Spacer()
-                if showPasteButton && UIPasteboard.general.hasStrings {
+                if UIPasteboard.general.hasStrings {
                     Button("Shared.Paste") {
                         if let pasteboardString = UIPasteboard.general.string {
                             userAgent = pasteboardString

@@ -1,12 +1,12 @@
+import CryptoKit
 import Foundation
 
 @Observable
 class PresetUpdater {
 
     private static let cachedUpdatesKey = "CachedUserAgentUpdates"
-    private static let lastUpdateCheckKey = "LastPresetUpdateCheck"
+    static let overridesKey = "BuiltInPresetOverrides"
 
-    // iOS app mappings for App Store version lookups
     private struct iOSAppMapping {
         let presetNamePrefix: String
         let appStoreId: String
@@ -39,7 +39,6 @@ class PresetUpdater {
 
     private struct ChromeVersionEntry: Codable {
         let version: String
-        let milestone: Int
     }
 
     private static let chromePlatformMappings: [(jsonKey: String, presetPlatform: String)] = [
@@ -47,42 +46,28 @@ class PresetUpdater {
         ("android", "(Android)"),
     ]
 
-    // Microsoft Edge stable release notes page
     private static let edgeReleaseNotesURL = URL(
         string: "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-relnote-stable-channel"
     )!
-    // Edge mobile stable release notes page
     private static let edgeMobileReleaseNotesURL = URL(
         string: "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-relnote-mobile-stable-channel"
     )!
 
-    var isChecking: Bool = false
-    var lastUpdateCheck: Date? {
-        defaults.object(forKey: Self.lastUpdateCheckKey) as? Date
-    }
-    var updateResult: UpdateResult?
     var pendingUpdates: [PendingPresetUpdate] = []
 
-    enum UpdateResult: Equatable {
-        case updated(count: Int)
-        case noUpdates
-        case failed(String)
-    }
-
     struct PendingPresetUpdate: Identifiable {
-        var id: String { presetName }
+        let id: UUID
         let presetName: String
-        let imageName: String
         let currentVersion: String
         let updatedVersion: String
         let updatedUserAgent: String
+        let versionPattern: String
+        let versionPrefix: String
     }
 
     // MARK: - Public API
 
     func checkForUpdatesQuietly() async {
-        isChecking = true
-
         var allPending: [PendingPresetUpdate] = []
 
         let iosPending = await computeIOSPendingUpdates()
@@ -94,59 +79,70 @@ class PresetUpdater {
         let edgePending = await computeEdgePendingUpdates()
         allPending.append(contentsOf: edgePending)
 
-        // Deduplicate by preset name (later sources take priority)
-        var seen: Set<String> = []
-        pendingUpdates = allPending.reversed().filter { seen.insert($0.presetName).inserted }.reversed()
-        defaults.set(Date(), forKey: Self.lastUpdateCheckKey)
-        defaults.synchronize()
-
-        isChecking = false
-    }
-
-    func checkForUpdates() async {
-        isChecking = true
-        updateResult = nil
-
-        var totalUpdated = 0
-
-        totalUpdated += await applyIOSUpdates()
-        totalUpdated += await applyChromeUpdates()
-        totalUpdated += await applyEdgeUpdates()
-
-        defaults.set(Date(), forKey: Self.lastUpdateCheckKey)
-        defaults.synchronize()
-
-        pendingUpdates.removeAll()
-
-        if totalUpdated > 0 {
-            updateResult = .updated(count: totalUpdated)
-        } else {
-            updateResult = .noUpdates
-        }
-
-        isChecking = false
+        // Deduplicate by preset (later sources take priority)
+        var seen: Set<UUID> = []
+        pendingUpdates = allPending.reversed().filter { seen.insert($0.id).inserted }.reversed()
     }
 
     func applyAllPendingUpdates() {
-        var updates: [String: String] = Self.loadCachedUpdates() ?? [:]
-        for pending in pendingUpdates {
-            updates[pending.presetName] = pending.updatedUserAgent
-        }
-        saveCachedUpdates(updates)
-        pendingUpdates.removeAll()
+        apply(pendingUpdates)
     }
 
     func applyUpdate(_ update: PendingPresetUpdate) {
-        var updates: [String: String] = Self.loadCachedUpdates() ?? [:]
-        updates[update.presetName] = update.updatedUserAgent
-        saveCachedUpdates(updates)
-        pendingUpdates.removeAll { $0.id == update.id }
+        apply([update])
+    }
+
+    private func apply(_ applied: [PendingPresetUpdate]) {
+        var updates = Self.loadCachedUpdates() ?? [:]
+        var overrides = Self.loadBuiltInOverrides()
+        for update in applied {
+            updates[update.presetName] = update.updatedUserAgent
+            // Only the version changes in an edited preset, so the rest of the edit survives.
+            if let userAgent = overrides[update.id.uuidString]?.userAgent {
+                overrides[update.id.uuidString]?.userAgent = Self.replacingVersion(
+                    in: userAgent, pattern: update.versionPattern,
+                    prefix: update.versionPrefix, version: update.updatedVersion
+                )
+            }
+        }
+        BackupManager.encodeStringValue(updates, forKey: Self.cachedUpdatesKey)
+        BackupManager.encodeStringValue(overrides, forKey: Self.overridesKey)
+        let appliedIDs = Set(applied.map(\.id))
+        pendingUpdates.removeAll { appliedIDs.contains($0.id) }
+    }
+
+    private static func replacingVersion(
+        in userAgent: String, pattern: String, prefix: String, version: String
+    ) -> String {
+        userAgent.replacingOccurrences(of: pattern, with: "\(prefix)\(version)", options: .regularExpression)
+    }
+
+    private func pendingUpdate(
+        for preset: Preset, cachedUpdates: [String: String], overrides: [String: Preset],
+        pattern: String, prefix: String, version: String
+    ) -> PendingPresetUpdate? {
+        let baseUA = cachedUpdates[preset.name] ?? preset.userAgent
+        let currentUA = overrides[preset.id.uuidString]?.userAgent ?? baseUA
+        guard currentUA != Self.replacingVersion(
+            in: currentUA, pattern: pattern, prefix: prefix, version: version
+        ) else { return nil }
+
+        return PendingPresetUpdate(
+            id: preset.id,
+            presetName: preset.name,
+            currentVersion: extractMobileVersion(from: currentUA, prefix: prefix) ?? "?",
+            updatedVersion: version,
+            updatedUserAgent: Self.replacingVersion(
+                in: baseUA, pattern: pattern, prefix: prefix, version: version
+            ),
+            versionPattern: pattern,
+            versionPrefix: prefix
+        )
     }
 
     // MARK: - App Store Lookup
 
     private struct iTunesLookupResponse: Codable {
-        let resultCount: Int
         let results: [iTunesLookupResult]
     }
 
@@ -202,9 +198,10 @@ class PresetUpdater {
     // MARK: - Chrome Pending Updates
 
     private func computeChromePendingUpdates() async -> [PendingPresetUpdate] {
-        guard let bundledPresets = loadBundledPresets(),
+        guard let bundledPresets = Self.loadBundledPresets(),
               let chromeVersions = try? await fetchChromeVersions() else { return [] }
         let cachedUpdates = Self.loadCachedUpdates() ?? [:]
+        let overrides = Self.loadBuiltInOverrides()
         var pending: [PendingPresetUpdate] = []
 
         for (jsonKey, presetPlatform) in Self.chromePlatformMappings {
@@ -213,62 +210,16 @@ class PresetUpdater {
             for preset in bundledPresets where
                 preset.name.hasPrefix("Google Chrome") &&
                 preset.name.contains(presetPlatform) {
-
-                let currentUA = cachedUpdates[preset.name] ?? preset.userAgent
-                let updatedUA = currentUA.replacingOccurrences(
-                    of: #"Chrome/[0-9.]+"#,
-                    with: "Chrome/\(entry.version)",
-                    options: .regularExpression
-                )
-
-                guard currentUA != updatedUA else { continue }
-
-                let currentVersion = extractMobileVersion(
-                    from: currentUA, prefix: "Chrome/"
-                ) ?? "?"
-
-                pending.append(PendingPresetUpdate(
-                    presetName: preset.name,
-                    imageName: preset.imageName,
-                    currentVersion: currentVersion,
-                    updatedVersion: entry.version,
-                    updatedUserAgent: updatedUA
-                ))
-            }
-        }
-
-        return pending
-    }
-
-    private func applyChromeUpdates() async -> Int {
-        guard let bundledPresets = loadBundledPresets(),
-              let chromeVersions = try? await fetchChromeVersions() else { return 0 }
-        var updates: [String: String] = Self.loadCachedUpdates() ?? [:]
-        var changedCount = 0
-
-        for (jsonKey, presetPlatform) in Self.chromePlatformMappings {
-            guard let entry = chromeVersions[jsonKey] else { continue }
-
-            for preset in bundledPresets where
-                preset.name.hasPrefix("Google Chrome") &&
-                preset.name.contains(presetPlatform) {
-
-                let currentUA = updates[preset.name] ?? preset.userAgent
-                let updatedUA = currentUA.replacingOccurrences(
-                    of: #"Chrome/[0-9.]+"#,
-                    with: "Chrome/\(entry.version)",
-                    options: .regularExpression
-                )
-
-                if currentUA != updatedUA {
-                    updates[preset.name] = updatedUA
-                    changedCount += 1
+                if let update = pendingUpdate(
+                    for: preset, cachedUpdates: cachedUpdates, overrides: overrides,
+                    pattern: #"Chrome/[0-9.]+"#, prefix: "Chrome/", version: entry.version
+                ) {
+                    pending.append(update)
                 }
             }
         }
 
-        saveCachedUpdates(updates)
-        return changedCount
+        return pending
     }
 
     // MARK: - Edge Version Scraping
@@ -303,8 +254,9 @@ class PresetUpdater {
     // MARK: - Edge Pending Updates
 
     private func computeEdgePendingUpdates() async -> [PendingPresetUpdate] {
-        guard let bundledPresets = loadBundledPresets() else { return [] }
+        guard let bundledPresets = Self.loadBundledPresets() else { return [] }
         let cachedUpdates = Self.loadCachedUpdates() ?? [:]
+        let overrides = Self.loadBuiltInOverrides()
         let edgeVersions = await fetchEdgeVersions()
         var pending: [PendingPresetUpdate] = []
 
@@ -321,77 +273,24 @@ class PresetUpdater {
                 preset.name.hasPrefix("Microsoft Edge") &&
                 !preset.name.contains("EdgeHTML") &&
                 preset.name.contains(platform) {
-
-                let currentUA = cachedUpdates[preset.name] ?? preset.userAgent
-                let updatedUA = currentUA.replacingOccurrences(
-                    of: versionPattern,
-                    with: "\(versionPrefix)\(version)",
-                    options: .regularExpression
-                )
-
-                guard currentUA != updatedUA else { continue }
-
-                let currentVersion = extractMobileVersion(
-                    from: currentUA, prefix: versionPrefix
-                ) ?? "?"
-                let updatedVersion = version
-
-                pending.append(PendingPresetUpdate(
-                    presetName: preset.name,
-                    imageName: preset.imageName,
-                    currentVersion: currentVersion,
-                    updatedVersion: updatedVersion,
-                    updatedUserAgent: updatedUA
-                ))
-            }
-        }
-
-        return pending
-    }
-
-    private func applyEdgeUpdates() async -> Int {
-        guard let bundledPresets = loadBundledPresets() else { return 0 }
-        var updates: [String: String] = Self.loadCachedUpdates() ?? [:]
-        let edgeVersions = await fetchEdgeVersions()
-        var changedCount = 0
-
-        let platforms: [(version: String?, platform: String, versionPattern: String, versionPrefix: String)] = [
-            (edgeVersions.desktop, "(macOS)", #"Edg/[0-9.]+"#, "Edg/"),
-            (edgeVersions.mobile, "(Android)", #"EdgA/[0-9.]+"#, "EdgA/"),
-            (edgeVersions.mobile, "(iOS)", #"EdgiOS/[0-9.]+"#, "EdgiOS/"),
-        ]
-
-        for (version, platform, versionPattern, versionPrefix) in platforms {
-            guard let version else { continue }
-
-            for preset in bundledPresets where
-                preset.name.hasPrefix("Microsoft Edge") &&
-                !preset.name.contains("EdgeHTML") &&
-                preset.name.contains(platform) {
-
-                let currentUA = updates[preset.name] ?? preset.userAgent
-                let updatedUA = currentUA.replacingOccurrences(
-                    of: versionPattern,
-                    with: "\(versionPrefix)\(version)",
-                    options: .regularExpression
-                )
-
-                if currentUA != updatedUA {
-                    updates[preset.name] = updatedUA
-                    changedCount += 1
+                if let update = pendingUpdate(
+                    for: preset, cachedUpdates: cachedUpdates, overrides: overrides,
+                    pattern: versionPattern, prefix: versionPrefix, version: version
+                ) {
+                    pending.append(update)
                 }
             }
         }
 
-        saveCachedUpdates(updates)
-        return changedCount
+        return pending
     }
 
     // MARK: - iOS Pending Updates
 
     private func computeIOSPendingUpdates() async -> [PendingPresetUpdate] {
-        guard let bundledPresets = loadBundledPresets() else { return [] }
+        guard let bundledPresets = Self.loadBundledPresets() else { return [] }
         let cachedUpdates = Self.loadCachedUpdates() ?? [:]
+        let overrides = Self.loadBuiltInOverrides()
         let appStoreVersions = await fetchAllAppStoreVersions()
         var pending: [PendingPresetUpdate] = []
 
@@ -401,63 +300,16 @@ class PresetUpdater {
             for preset in bundledPresets where
                 preset.name.hasPrefix(mapping.presetNamePrefix) &&
                 preset.name.contains("(iOS)") {
-
-                let currentUA = cachedUpdates[preset.name] ?? preset.userAgent
-                let updatedUA = currentUA.replacingOccurrences(
-                    of: mapping.versionPattern,
-                    with: "\(mapping.versionPrefix)\(version)",
-                    options: .regularExpression
-                )
-
-                guard currentUA != updatedUA else { continue }
-
-                let currentVersion = extractMobileVersion(
-                    from: currentUA, prefix: mapping.versionPrefix
-                ) ?? "?"
-                let updatedVersion = version
-
-                pending.append(PendingPresetUpdate(
-                    presetName: preset.name,
-                    imageName: preset.imageName,
-                    currentVersion: currentVersion,
-                    updatedVersion: updatedVersion,
-                    updatedUserAgent: updatedUA
-                ))
-            }
-        }
-
-        return pending
-    }
-
-    private func applyIOSUpdates() async -> Int {
-        guard let bundledPresets = loadBundledPresets() else { return 0 }
-        var updates: [String: String] = Self.loadCachedUpdates() ?? [:]
-        let appStoreVersions = await fetchAllAppStoreVersions()
-        var changedCount = 0
-
-        for mapping in Self.iOSAppMappings {
-            guard let version = appStoreVersions[mapping.appStoreId] else { continue }
-
-            for preset in bundledPresets where
-                preset.name.hasPrefix(mapping.presetNamePrefix) &&
-                preset.name.contains("(iOS)") {
-
-                let currentUA = updates[preset.name] ?? preset.userAgent
-                let updatedUA = currentUA.replacingOccurrences(
-                    of: mapping.versionPattern,
-                    with: "\(mapping.versionPrefix)\(version)",
-                    options: .regularExpression
-                )
-
-                if currentUA != updatedUA {
-                    updates[preset.name] = updatedUA
-                    changedCount += 1
+                if let update = pendingUpdate(
+                    for: preset, cachedUpdates: cachedUpdates, overrides: overrides,
+                    pattern: mapping.versionPattern, prefix: mapping.versionPrefix, version: version
+                ) {
+                    pending.append(update)
                 }
             }
         }
 
-        saveCachedUpdates(updates)
-        return changedCount
+        return pending
     }
 
     // MARK: - Version Extraction Helpers
@@ -473,11 +325,17 @@ class PresetUpdater {
 
     // MARK: - Helpers
 
-    private func loadBundledPresets() -> [Preset]? {
+    static func loadBundledPresets() -> [Preset]? {
         guard let url = Bundle.main.url(forResource: "Presets", withExtension: "json"),
               let data = try? Data(contentsOf: url),
-              let presets = try? JSONDecoder().decode([Preset].self, from: data) else {
+              var presets = try? JSONDecoder().decode([Preset].self, from: data) else {
             return nil
+        }
+        // Presets.json has no ids, so derive stable ones that saved edits can be matched to.
+        for i in presets.indices {
+            presets[i].id = SHA256.hash(data: Data(presets[i].name.utf8)).withUnsafeBytes {
+                UUID(uuid: $0.loadUnaligned(as: uuid_t.self))
+            }
         }
         return presets
     }
@@ -485,19 +343,10 @@ class PresetUpdater {
     // MARK: - Cache
 
     static func loadCachedUpdates() -> [String: String]? {
-        guard let jsonString = defaults.string(forKey: cachedUpdatesKey),
-              let jsonData = jsonString.data(using: .utf8),
-              let updates = try? JSONDecoder().decode([String: String].self, from: jsonData) else {
-            return nil
-        }
-        return updates
+        BackupManager.decodeStringValue([String: String].self, forKey: cachedUpdatesKey)
     }
 
-    private func saveCachedUpdates(_ updates: [String: String]) {
-        if let data = try? JSONEncoder().encode(updates),
-           let jsonString = String(data: data, encoding: .utf8) {
-            defaults.set(jsonString, forKey: Self.cachedUpdatesKey)
-            defaults.synchronize()
-        }
+    static func loadBuiltInOverrides() -> [String: Preset] {
+        BackupManager.decodeStringValue([String: Preset].self, forKey: overridesKey) ?? [:]
     }
 }

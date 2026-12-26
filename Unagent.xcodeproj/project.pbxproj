@@ -67,9 +67,15 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
-				PrivacyInfo.xcprivacy,
 			);
 			target = E4B1B2E229F4C51D00827556 /* Unagent */;
+		};
+		E45DF2E52E21E60F0010814B /* Exceptions for "App" folder in "Unagent Extension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Presets.json,
+			);
+			target = E4B1B30129F4C51D00827556 /* Unagent Extension */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -86,6 +92,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				E45DF2E42E21E60F0010814B /* Exceptions for "App" folder in "Unagent" target */,
+				E45DF2E52E21E60F0010814B /* Exceptions for "App" folder in "Unagent Extension" target */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -450,7 +457,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.12.1;
+				MARKETING_VERSION = 1.12.2;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -487,7 +494,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.12.1;
+				MARKETING_VERSION = 1.12.2;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -528,7 +535,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.12.1;
+				MARKETING_VERSION = 1.12.2;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -570,7 +577,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.12.1;
+				MARKETING_VERSION = 1.12.2;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,

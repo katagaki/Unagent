@@ -8,20 +8,15 @@ enum SetUpStepState {
 
 struct SetUpView: View {
 
-    @Environment(\.scenePhase) private var scenePhase
     var monitor: ExtensionActivationMonitor
 
     private var settingsURL: URL { URL(string: UIApplication.openSettingsURLString)! }
     private var safariURL: URL { URL(string: "https://www.example.com")! }
 
-    // Step 2 — turning the extension on. Complete once the extension has ever
-    // contacted the app.
     private var enableState: SetUpStepState {
         monitor.isExtensionEnabled ? .complete : .active
     }
 
-    // Step 3 — granting website access. Active only once the extension is on,
-    // otherwise it waits for step 2.
     private var accessState: SetUpStepState {
         if monitor.hasWebsiteAccess { return .complete }
         return monitor.isExtensionEnabled ? .active : .pending
@@ -57,23 +52,10 @@ struct SetUpView: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 20.0)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { monitor.refresh() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                withAnimation(.smooth.speed(2)) { monitor.refresh() }
-            }
-        }
     }
 
-    // On Mac Catalyst there is no Safari extension settings page to deep-link to,
-    // so fall back to opening Safari like the original onboarding did.
-    #if targetEnvironment(macCatalyst)
-    private var enableActionTitle: LocalizedStringKey { "SetUp.OpenSafari" }
-    private var enableActionURL: URL { safariURL }
-    #else
     private var enableActionTitle: LocalizedStringKey { "SetUp.OpenSettings" }
     private var enableActionURL: URL { settingsURL }
-    #endif
 }
 
 struct SetUpStepRow: View {
@@ -81,12 +63,12 @@ struct SetUpStepRow: View {
     let number: Int
     let title: LocalizedStringKey
     let state: SetUpStepState
-    let summary: LocalizedStringKey?
-    let instructions: LocalizedStringKey?
-    let actionTitle: LocalizedStringKey?
-    let actionURL: URL?
-    var confirmTitle: LocalizedStringKey? = nil
-    var onConfirm: (() -> Void)? = nil
+    let summary: LocalizedStringKey
+    let instructions: LocalizedStringKey
+    let actionTitle: LocalizedStringKey
+    let actionURL: URL
+    let confirmTitle: LocalizedStringKey
+    let onConfirm: () -> Void
     let isLast: Bool
 
     var body: some View {
@@ -153,32 +135,26 @@ struct SetUpStepRow: View {
                 .foregroundStyle(.secondary)
         case .active:
             VStack(alignment: .leading, spacing: 14) {
-                if let instructions {
-                    Text(instructions)
-                        .font(.subheadline)
-                        .lineSpacing(4.0)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Text(instructions)
+                    .font(.subheadline)
+                    .lineSpacing(4.0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Link(destination: actionURL) {
+                    HStack(spacing: 4.0) {
+                        Text(actionTitle)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                if let actionTitle, let actionURL {
-                    Link(destination: actionURL) {
-                        HStack(spacing: 4.0) {
-                            Text(actionTitle)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                        }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                Button(action: onConfirm) {
+                    Text(confirmTitle)
                         .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
                 }
-                if let confirmTitle, let onConfirm {
-                    Button(action: onConfirm) {
-                        Text(confirmTitle)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
             }
             .padding(16.0)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -188,11 +164,9 @@ struct SetUpStepRow: View {
             )
             .padding(.top, 4.0)
         case .pending:
-            if let summary {
-                Text(summary)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            Text(summary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 }

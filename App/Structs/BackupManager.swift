@@ -9,6 +9,7 @@ enum BackupManager {
     private enum Key {
         static let globalUserAgent = "UserAgent"
         static let globalViewport = "GlobalViewport"
+        static let globalEmulation = "GlobalEmulation"
         static let siteSettings = "SiteSettings"
         static let customPresets = "CustomPresets"
         static let hiddenPresets = "HiddenBuiltInPresets"
@@ -27,7 +28,6 @@ enum BackupManager {
     enum BackupError: LocalizedError {
         case iCloudUnavailable
         case readFailed
-        case encodingFailed
 
         var errorDescription: String? {
             switch self {
@@ -35,50 +35,69 @@ enum BackupManager {
                 return NSLocalizedString("Backup.Error.iCloudUnavailable", comment: "")
             case .readFailed:
                 return NSLocalizedString("Backup.Error.ReadFailed", comment: "")
-            case .encodingFailed:
-                return NSLocalizedString("Backup.Error.EncodingFailed", comment: "")
             }
         }
     }
 
     // MARK: - Snapshot
 
-    static func snapshot(timestamp: Date) -> BackupData {
+    static func snapshot(timestamp: Date) -> (backup: BackupData, missingItems: [String]) {
         let customPresets = decodeStringValue([Preset].self, forKey: Key.customPresets) ?? []
+        let overrides = decodeStringValue([String: Preset].self, forKey: Key.builtInPresetOverrides) ?? [:]
+
+        var missingItems: [String] = []
+        if isUnreadable([SiteSetting].self, forKey: Key.siteSettings) {
+            missingItems.append(String(localized: "UserAgent.PerSite"))
+        }
+        if isUnreadable([Preset].self, forKey: Key.customPresets)
+            || isUnreadable([String: Preset].self, forKey: Key.builtInPresetOverrides)
+            || isUnreadable([String: String].self, forKey: Key.cachedUpdates) {
+            missingItems.append(String(localized: "Shared.Presets"))
+        }
 
         var icons: [String: Data] = [:]
-        for preset in customPresets where CustomIconStore.isCustomIcon(preset.imageName) {
+        for preset in customPresets + overrides.values where CustomIconStore.isCustomIcon(preset.imageName) {
             let url = CustomIconStore.url(for: preset.imageName)
             if let data = try? Data(contentsOf: url) {
                 icons[preset.imageName] = data
+            } else {
+                missingItems.append(String(localized: "Backup.Item.PresetIcon \(preset.name)"))
             }
         }
 
-        return BackupData(
+        let backup = BackupData(
             timestamp: timestamp,
             globalUserAgent: defaults.string(forKey: Key.globalUserAgent) ?? "",
             globalViewport: defaults.string(forKey: Key.globalViewport) ?? "",
+            globalEmulation: defaults.string(forKey: Key.globalEmulation) ?? "",
             siteSettings: decodeStringValue([SiteSetting].self, forKey: Key.siteSettings) ?? [],
             customPresets: customPresets,
             hiddenPresetNames: defaults.stringArray(forKey: Key.hiddenPresets) ?? [],
-            builtInPresetOverrides: decodeStringValue([String: Preset].self, forKey: Key.builtInPresetOverrides) ?? [:],
+            builtInPresetOverrides: overrides,
             cachedUserAgentUpdates: decodeStringValue([String: String].self, forKey: Key.cachedUpdates) ?? [:],
             autoRefreshEnabled: defaults.bool(forKey: Key.autoRefreshEnabled),
             customIcons: icons
         )
+        return (backup, missingItems)
     }
 
     // MARK: - Restore
 
-    static func restore(_ backup: BackupData, strategy: RestoreStrategy) {
+    static func restore(_ backup: BackupData, strategy: RestoreStrategy) -> [String] {
+        var missingIcons: Set<String> = []
         for (filename, data) in backup.customIcons {
-            try? data.write(to: CustomIconStore.url(for: filename))
+            do {
+                try data.write(to: CustomIconStore.url(for: filename), options: .atomic)
+            } catch {
+                missingIcons.insert(filename)
+            }
         }
 
         switch strategy {
         case .overwrite:
             defaults.set(backup.globalUserAgent, forKey: Key.globalUserAgent)
             defaults.set(backup.globalViewport, forKey: Key.globalViewport)
+            defaults.set(backup.globalEmulation ?? "", forKey: Key.globalEmulation)
             encodeStringValue(backup.siteSettings, forKey: Key.siteSettings)
             encodeStringValue(backup.customPresets, forKey: Key.customPresets)
             defaults.set(backup.hiddenPresetNames, forKey: Key.hiddenPresets)
@@ -93,8 +112,13 @@ enum BackupManager {
             if !backup.globalViewport.isEmpty {
                 defaults.set(backup.globalViewport, forKey: Key.globalViewport)
             }
-            encodeStringValue(mergedSiteSettings(backup.siteSettings), forKey: Key.siteSettings)
-            encodeStringValue(mergedCustomPresets(backup.customPresets), forKey: Key.customPresets)
+            if let globalEmulation = backup.globalEmulation, !globalEmulation.isEmpty {
+                defaults.set(globalEmulation, forKey: Key.globalEmulation)
+            }
+            let siteSettings = decodeStringValue([SiteSetting].self, forKey: Key.siteSettings)
+            encodeStringValue(merged(siteSettings, with: backup.siteSettings, by: \.domain), forKey: Key.siteSettings)
+            let customPresets = decodeStringValue([Preset].self, forKey: Key.customPresets)
+            encodeStringValue(merged(customPresets, with: backup.customPresets, by: \.id), forKey: Key.customPresets)
 
             let mergedHidden = Set(defaults.stringArray(forKey: Key.hiddenPresets) ?? [])
                 .union(backup.hiddenPresetNames)
@@ -115,35 +139,26 @@ enum BackupManager {
 
         defaults.set(true, forKey: Key.hiddenPresetsInitialized)
         defaults.set(true, forKey: Key.shouldExtensionUpdate)
-        defaults.synchronize()
+
+        return (backup.customPresets + backup.builtInPresetOverrides.values)
+            .filter { preset in
+                CustomIconStore.isCustomIcon(preset.imageName)
+                    && (missingIcons.contains(preset.imageName) || !FileManager.default.fileExists(
+                        atPath: CustomIconStore.url(for: preset.imageName).path(percentEncoded: false)
+                    ))
+            }
+            .map { String(localized: "Backup.Item.PresetIcon \($0.name)") }
     }
 
-    private static func mergedSiteSettings(_ incoming: [SiteSetting]) -> [SiteSetting] {
-        let existing = decodeStringValue([SiteSetting].self, forKey: Key.siteSettings) ?? []
-        var byDomain: [String: SiteSetting] = [:]
-        var order: [String] = []
-        for setting in existing {
-            if byDomain[setting.domain] == nil { order.append(setting.domain) }
-            byDomain[setting.domain] = setting
-        }
-        for setting in incoming {
-            if byDomain[setting.domain] == nil { order.append(setting.domain) }
-            byDomain[setting.domain] = setting
-        }
-        return order.compactMap { byDomain[$0] }
-    }
-
-    private static func mergedCustomPresets(_ incoming: [Preset]) -> [Preset] {
-        let existing = decodeStringValue([Preset].self, forKey: Key.customPresets) ?? []
-        var byID: [UUID: Preset] = [:]
-        var order: [UUID] = []
-        for preset in existing {
-            if byID[preset.id] == nil { order.append(preset.id) }
-            byID[preset.id] = preset
-        }
-        for preset in incoming {
-            if byID[preset.id] == nil { order.append(preset.id) }
-            byID[preset.id] = preset
+    private static func merged<Element, ID: Hashable>(
+        _ existing: [Element]?, with incoming: [Element], by id: KeyPath<Element, ID>
+    ) -> [Element] {
+        var byID: [ID: Element] = [:]
+        var order: [ID] = []
+        for element in (existing ?? []) + incoming {
+            if byID.updateValue(element, forKey: element[keyPath: id]) == nil {
+                order.append(element[keyPath: id])
+            }
         }
         return order.compactMap { byID[$0] }
     }
@@ -206,16 +221,15 @@ enum BackupManager {
         }.value
     }
 
-    @discardableResult
-    static func backUpToiCloud(timestamp: Date) async throws -> URL {
-        let backup = snapshot(timestamp: timestamp)
+    static func backUpToiCloud(timestamp: Date) async throws -> [String] {
+        let (backup, missingItems) = snapshot(timestamp: timestamp)
         let data = try encode(backup)
         guard let documents = await iCloudDocumentsURL() else {
             throw BackupError.iCloudUnavailable
         }
         let url = documents.appendingPathComponent(fileName(for: timestamp))
         try writeCoordinated(data, to: url)
-        return url
+        return missingItems
     }
 
     static func listiCloudBackups() async -> [BackupFile] {
@@ -285,7 +299,7 @@ enum BackupManager {
 
     // MARK: - UserDefaults JSON Helpers
 
-    private static func decodeStringValue<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
+    static func decodeStringValue<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
         guard let jsonString = defaults.string(forKey: key),
               let data = jsonString.data(using: .utf8),
               let value = try? JSONDecoder().decode(T.self, from: data) else {
@@ -294,7 +308,11 @@ enum BackupManager {
         return value
     }
 
-    private static func encodeStringValue<T: Encodable>(_ value: T, forKey key: String) {
+    private static func isUnreadable<T: Decodable>(_ type: T.Type, forKey key: String) -> Bool {
+        defaults.string(forKey: key)?.isEmpty == false && decodeStringValue(type, forKey: key) == nil
+    }
+
+    static func encodeStringValue<T: Encodable>(_ value: T, forKey key: String) {
         if let data = try? JSONEncoder().encode(value),
            let jsonString = String(data: data, encoding: .utf8) {
             defaults.set(jsonString, forKey: key)

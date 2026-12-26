@@ -104,7 +104,7 @@ struct PresetEditorView: View {
                             savePreset()
                             dismiss()
                         }
-                        .disabled(name.isEmpty)
+                        .disabled(!canSave)
                     } else {
                         Button {
                             savePreset()
@@ -112,7 +112,7 @@ struct PresetEditorView: View {
                         } label: {
                             Text(mode == .new ? "Shared.Add" : "Shared.Save")
                         }
-                        .disabled(name.isEmpty)
+                        .disabled(!canSave)
                     }
                 }
             }
@@ -136,6 +136,11 @@ struct PresetEditorView: View {
                 }
             }
         }
+    }
+
+    // A built-in preset without a user agent disappears from every list.
+    private var canSave: Bool {
+        !name.isEmpty && !(editingPreset?.isBuiltIn == true && userAgent.isEmpty)
     }
 
     private func savePreset() {
