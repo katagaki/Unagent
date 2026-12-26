@@ -5,23 +5,23 @@ struct PresetDetailView: View {
 
     @Environment(PresetUpdater.self) var presetUpdater
 
-    @State var preset: Preset
+    var initialPreset: Preset
     var presetStore: PresetStore
     @State var isShowingEditor: Bool = false
     @State var safariURL: URL?
 
+    private var preset: Preset {
+        presetStore.presets.first { $0.id == initialPreset.id } ?? initialPreset
+    }
+
     // The pending update for this preset, if any.
     private var pendingUpdate: PresetUpdater.PendingPresetUpdate? {
-        presetUpdater.pendingUpdates.first { $0.presetName == preset.name }
+        presetUpdater.pendingUpdates.first { $0.id == initialPreset.id }
     }
 
     private func applyPendingUpdate(_ update: PresetUpdater.PendingPresetUpdate) {
         presetUpdater.applyUpdate(update)
         presetStore.loadPresets()
-        // Built-in presets are reloaded with fresh ids, so re-bind by name.
-        if let updated = presetStore.presets.first(where: { $0.name == preset.name }) {
-            preset = updated
-        }
     }
 
     var body: some View {
@@ -48,11 +48,11 @@ struct PresetDetailView: View {
             if preset.isBuiltIn {
                 Section {
                     Toggle("Presets.Detail.Show", isOn: Binding(
-                        get: { !presetStore.hiddenPresetNames.contains(preset.name) },
+                        get: { !presetStore.isHidden(preset) },
                         set: { shouldShow in
                             withAnimation(.smooth.speed(2)) {
                                 if shouldShow {
-                                    presetStore.unhideBuiltInPreset(name: preset.name)
+                                    presetStore.unhideBuiltInPreset(preset)
                                 } else {
                                     presetStore.hideBuiltInPreset(preset)
                                 }
@@ -127,13 +127,6 @@ struct PresetDetailView: View {
         }
         .sheet(isPresented: $isShowingEditor) {
             PresetEditorView(mode: .edit, presetStore: presetStore, editingPreset: preset)
-        }
-        .onChange(of: isShowingEditor) {
-            if !isShowingEditor {
-                if let updated = presetStore.presets.first(where: { $0.id == preset.id }) {
-                    preset = updated
-                }
-            }
         }
         .sheet(item: $safariURL) { url in
             SafariView(url: url)

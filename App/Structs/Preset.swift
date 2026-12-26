@@ -30,10 +30,6 @@ struct Preset: Codable, Identifiable {
         self.isBuiltIn = isBuiltIn
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id, name, imageName, iconURL, category, userAgent, source, sources, viewport, emulation, isBuiltIn
-    }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = (try? container.decode(UUID.self, forKey: .id)) ?? UUID()
@@ -58,6 +54,14 @@ struct Preset: Codable, Identifiable {
             result.append(contentsOf: sources.filter { !$0.isEmpty })
         }
         return result
+    }
+
+    var resolvedUserAgent: String {
+        let os = ProcessInfo().operatingSystemVersion
+        return userAgent
+            .replacingOccurrences(of: "%OS_MAJOR%", with: String(os.majorVersion))
+            .replacingOccurrences(of: "%OS_MINOR%", with: String(os.minorVersion))
+            .replacingOccurrences(of: "%OS_PATCH%", with: String(os.patchVersion))
     }
 
     var displayName: String {
