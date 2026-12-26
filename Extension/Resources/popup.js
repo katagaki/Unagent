@@ -94,7 +94,6 @@ function shouldRound(url) {
         || url.includes("apple.com");
 }
 
-// A remote image, rounded only for store app icons.
 function remoteIconHtml(preset, url) {
     const rounded = shouldRound(url) ? " icon-rounded" : "";
     return `<img class="icon icon-img${rounded}" src="${escapeHtml(url)}" alt="" loading="lazy">`;
@@ -110,15 +109,12 @@ function iconHtml(preset, isDefault) {
             + `<line x1="6.5" y1="17.5" x2="17.5" y2="6.5"></line>`
             + `</svg></span>`;
     }
-    // Remote store icon.
     if (preset.iconURL) {
         return remoteIconHtml(preset, preset.iconURL);
     }
-    // Browser-engine icon (custom presets), referenced remotely.
     if (REMOTE_ICONS[preset.imageName]) {
         return remoteIconHtml(preset, REMOTE_ICONS[preset.imageName]);
     }
-    // No remote icon: monogram tile.
     return `<span class="icon" style="background:${colorFor(preset)}">${escapeHtml(monogram(preset))}</span>`;
 }
 
@@ -313,16 +309,6 @@ async function upsertSiteSetting(domain, userAgent, viewport, emulation) {
 
     state.siteSettings = settings;
     await browser.storage.local.set({ siteSettings: settings });
-
-    // Keep viewportSettings in sync for the content script.
-    const stored = await browser.storage.local.get(["viewportSettings"]);
-    const viewportSettings = stored.viewportSettings || {};
-    if (userAgent !== "" && viewport) {
-        viewportSettings[domain] = viewport;
-    } else {
-        delete viewportSettings[domain];
-    }
-    await browser.storage.local.set({ viewportSettings });
 }
 
 // Write back to the app's shared settings so its @AppStorage-bound UI reflects the change.
@@ -377,7 +363,11 @@ async function resetAllSettings() {
                 removeRuleIds: rules.map((rule) => rule.id)
             });
         }
-        await browser.storage.local.set({ schemaVersion: -1 });
+        await browser.storage.local.remove([
+            "userAgent", "globalViewport", "globalEmulation", "siteSettings", "viewportSettings"
+        ]);
+        await loadSettings();
+        render();
         browser.runtime.sendNativeMessage({ function: "forceExtensionReset" });
 
         const message = document.createElement("p");

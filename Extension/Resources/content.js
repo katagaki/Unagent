@@ -1,20 +1,8 @@
-browser.storage.local.get(["viewportSettings", "globalViewport"], (result) => {
-    let currentDomain = window.location.hostname;
-    let viewportToApply = null;
-    
-    if (result.viewportSettings) {
-        for (let domain in result.viewportSettings) {
-            if (currentDomain.includes(domain)) {
-                viewportToApply = result.viewportSettings[domain];
-                break;
-            }
-        }
-    }
-    
-    if (!viewportToApply && result.globalViewport) {
-        viewportToApply = result.globalViewport;
-    }
-    
+browser.storage.local.get(["siteSettings", "globalViewport"], (result) => {
+    // Defined in ua-state.js, which shares this content script world.
+    const setting = unagentMatchingSiteSetting(result);
+    const viewportToApply = (setting && setting.viewport) || result.globalViewport;
+
     if (viewportToApply) {
         applyViewport(viewportToApply);
     }

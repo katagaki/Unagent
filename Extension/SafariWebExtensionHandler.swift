@@ -1,5 +1,4 @@
 import SafariServices
-import os.log
 
 class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
 
@@ -54,7 +53,7 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                     responseContent.updateValue(globalEmulation, forKey: "globalEmulation")
                 }
                 if let siteSettings = defaults.string(forKey: "SiteSettings") {
-                    responseContent.updateValue(siteSettings.replacingOccurrences(of: "\\", with: ""), forKey: "siteSettings")
+                    responseContent.updateValue(siteSettings, forKey: "siteSettings")
                 }
                 responseContent.updateValue(
                     defaults.bool(forKey: "AutoRefreshEnabled") ? "true" : "false",
@@ -88,7 +87,6 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 if let siteSettings = message["siteSettings"] {
                     defaults.set(siteSettings, forKey: "SiteSettings")
                 }
-                defaults.synchronize()
 
             case "reportEnabled":
                 // Sent from the background script on Safari launch / extension
